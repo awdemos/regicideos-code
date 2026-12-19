@@ -50,6 +50,9 @@ enum Command {
         /// Address to bind.
         #[arg(long, default_value = "127.0.0.1:8080")]
         listen: std::net::SocketAddr,
+        /// Header and body read deadline in milliseconds.
+        #[arg(long, default_value = "10000")]
+        read_timeout_ms: u64,
     },
     /// Runs a YAML benchmark task list.
     Bench {
@@ -85,11 +88,20 @@ async fn main() -> anyhow::Result<()> {
             cloud,
         } => run(prompt, max_turns, cloud).await,
         Command::Login { api_base } => login::login(api_base).await,
-        Command::Cloud { listen } => {
+        Command::Cloud {
+            listen,
+            read_timeout_ms,
+        } => {
             let secret =
                 std::env::var("CODE_TRUSTED_SECRET").context("CODE_TRUSTED_SECRET must be set")?;
             let workspace = Workspace::new(std::env::current_dir()?)?;
-            cloud_server::serve(listen, secret, workspace).await
+            cloud_server::serve_with_timeout(
+                listen,
+                secret,
+                workspace,
+                std::time::Duration::from_millis(read_timeout_ms),
+            )
+            .await
         }
         Command::Bench {
             tasks,
