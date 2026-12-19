@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::model::TransportError;
-use crate::{Event, EventStream, Message, ModelClient, ModelError, Role, ToolCall, ToolDefinition};
+use crate::{
+    Event, EventStream, Message, ModelClient, ModelError, Role, ToolCall, ToolDefinition, Usage,
+};
 
 const DEFAULT_MAX_EVENT_BYTES: usize = 1_048_576;
 const DEFAULT_MAX_RESPONSE_BYTES: usize = 8_388_608;
@@ -200,6 +202,7 @@ impl ModelClient for OpenAIClient {
                 messages: messages.iter().map(WireMessage::from).collect(),
                 tools: tools.iter().map(WireTool::from).collect(),
                 stream: true,
+                stream_options: StreamOptions { include_usage: true },
             };
             let response = self
                 .http
@@ -277,6 +280,12 @@ struct ChatCompletionRequest<'a> {
     messages: Vec<WireMessage<'a>>,
     tools: Vec<WireTool<'a>>,
     stream: bool,
+    stream_options: StreamOptions,
+}
+
+#[derive(Serialize)]
+struct StreamOptions {
+    include_usage: bool,
 }
 
 #[derive(Serialize)]
@@ -540,6 +549,9 @@ impl ChunkDecoder {
             });
         }
         let mut events = Vec::new();
+        if let Some(usage) = chunk.usage {
+            events.push(Event::Usage(usage.into()));
+        }
         for choice in chunk.choices {
             if choice.index.unwrap_or(0) != 0 {
                 return Err(ModelError::Decode {
@@ -659,6 +671,31 @@ struct ChatCompletionChunk {
     #[serde(default)]
     choices: Vec<StreamChoice>,
     error: Option<StreamError>,
+    usage: Option<WireUsage>,
+}
+
+#[derive(Deserialize)]
+struct WireUsage {
+    prompt_tokens: u64,
+    completion_tokens: u64,
+    prompt_tokens_details: Option<PromptTokenDetails>,
+}
+
+impl From<WireUsage> for Usage {
+    fn from(usage: WireUsage) -> Self {
+        Self {
+            input_tokens: usage.prompt_tokens,
+            output_tokens: usage.completion_tokens,
+            cached_input_tokens: usage
+                .prompt_tokens_details
+                .map_or(0, |details| details.cached_tokens),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct PromptTokenDetails {
+    cached_tokens: u64,
 }
 
 #[derive(Deserialize)]
@@ -1068,5 +1105,70 @@ mod transport_tests {
         assert!(!format!("{error}").contains("provider-secret"));
         assert!(!format!("{error:?}").contains("provider-secret"));
         server.await.expect("server finishes");
+    }
+}
+
+#[cfg(test)]
+mod prefix_tests {
+    use super::*;
+    use crate::{Message, run_code_tool};
+
+    #[test]
+    fn request_prefix_is_stable_when_messages_are_appended() {
+        let first_messages = [Message::system("stable"), Message::user("first")];
+        let second_messages = [
+            Message::system("stable"),
+            Message::user("first"),
+            Message::assistant("working", vec![]),
+            Message::user("next"),
+        ];
+        let tools = [run_code_tool()];
+        let first = serde_json::to_string(&ChatCompletionRequest {
+            model: "model",
+            messages: first_messages.iter().map(WireMessage::from).collect(),
+            tools: tools.iter().map(WireTool::from).collect(),
+            stream: true,
+            stream_options: StreamOptions {
+                include_usage: true,
+            },
+        })
+        .expect("first request serializes");
+        let second = serde_json::to_string(&ChatCompletionRequest {
+            model: "model",
+            messages: second_messages.iter().map(WireMessage::from).collect(),
+            tools: tools.iter().map(WireTool::from).collect(),
+            stream: true,
+            stream_options: StreamOptions {
+                include_usage: true,
+            },
+        })
+        .expect("second request serializes");
+        let tools_offset = first.find("\"tools\":").expect("tools field exists");
+        let stable_prefix = format!("{},", &first[..tools_offset - 2]);
+        assert!(
+            second.starts_with(&stable_prefix),
+            "first: {first}\nsecond: {second}"
+        );
+    }
+
+    #[test]
+    fn usage_chunks_update_cache_statistics() {
+        let payload = b"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":5,\"prompt_tokens_details\":{\"cached_tokens\":80}}}\n\ndata: [DONE]\n\n";
+        let mut decoder = SseDecoder::new();
+        let mut events = Vec::new();
+        for event in decoder.push(payload) {
+            events.push(event.expect("usage chunk decodes"));
+        }
+        assert_eq!(
+            events,
+            vec![
+                Event::Usage(Usage {
+                    input_tokens: 100,
+                    output_tokens: 5,
+                    cached_input_tokens: 80,
+                }),
+                Event::Finished,
+            ]
+        );
     }
 }

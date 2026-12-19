@@ -8,8 +8,8 @@ pub mod openai;
 pub use agent::{Agent, AgentError, SYSTEM_PROMPT, Session};
 pub use message::{Message, Role, ToolCall};
 pub use model::{
-    Event, EventStream, MockModel, ModelClient, ModelError, ModelResponse, ToolDefinition,
-    TransportError,
+    CacheStats, Event, EventStream, MockModel, ModelClient, ModelError, ModelResponse,
+    ToolDefinition, TransportError, Usage,
 };
 
 /// The only tool exposed to the main model in code mode.

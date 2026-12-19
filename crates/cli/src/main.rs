@@ -7,7 +7,7 @@ static ALLOC: monty_alloc::LimitedAllocator = monty_alloc::LimitedAllocator;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
-use regicideos_core::{Agent, MockModel, ModelResponse, openai::OpenAIClient};
+use regicideos_core::{Agent, CacheStats, MockModel, ModelResponse, openai::OpenAIClient};
 use regicideos_runtime::{ExecutionPolicy, MockRuntime, MontyRuntime, RunOutput, Workspace};
 use regicideos_tools::{NoopHost, WorkspaceHost};
 use tracing_subscriber::EnvFilter;
@@ -31,6 +31,8 @@ enum Command {
         #[arg(long, default_value = "32")]
         max_turns: NonZeroUsize,
     },
+    /// Prints accumulated provider token and cache statistics.
+    Stats,
     #[command(hide = true)]
     Subprocess,
 }
@@ -47,6 +49,7 @@ async fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
         Command::Demo => demo().await,
         Command::Run { prompt, max_turns } => run(prompt, max_turns).await,
+        Command::Stats => show_stats(),
         Command::Subprocess => {
             let code = monty_worker::run(false);
             if code != std::process::ExitCode::SUCCESS {
@@ -61,10 +64,40 @@ async fn run(prompt: String, max_turns: NonZeroUsize) -> anyhow::Result<()> {
     let model = Arc::new(OpenAIClient::from_env()?);
     let workspace = Workspace::new(std::env::current_dir()?)?;
     let runtime = Arc::new(MontyRuntime::new(workspace.clone(), ExecutionPolicy::default()).await?);
-    let host = Arc::new(WorkspaceHost::new(workspace)?);
+    let host = Arc::new(WorkspaceHost::new(workspace.clone())?);
     let mut agent = Agent::new(model, runtime, host, max_turns);
     let session = agent.run(&prompt).await?;
-    writeln_stdout(session.final_response())
+    let response = session.final_response().to_owned();
+    drop(session);
+    let stats = agent.stats().clone();
+    persist_stats(&workspace, &stats)?;
+    writeln_stdout(&response)
+}
+
+fn stats_file(workspace: &Workspace) -> std::path::PathBuf {
+    workspace.root().join(".regicideos").join("stats.json")
+}
+
+fn read_stats(workspace: &Workspace) -> CacheStats {
+    std::fs::read_to_string(stats_file(workspace))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn persist_stats(workspace: &Workspace, latest: &CacheStats) -> anyhow::Result<()> {
+    let path = stats_file(workspace);
+    std::fs::create_dir_all(path.parent().context("stats path has a parent")?)?;
+    let mut stats = read_stats(workspace);
+    stats.merge(latest);
+    std::fs::write(path, serde_json::to_string_pretty(&stats)?)?;
+    Ok(())
+}
+
+fn show_stats() -> anyhow::Result<()> {
+    let workspace = Workspace::new(std::env::current_dir()?)?;
+    let stats = read_stats(&workspace);
+    writeln_stdout(&serde_json::to_string_pretty(&stats)?)
 }
 
 async fn demo() -> anyhow::Result<()> {

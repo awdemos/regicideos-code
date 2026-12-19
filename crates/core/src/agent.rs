@@ -6,7 +6,10 @@ use serde::Deserialize;
 use thiserror::Error;
 use tracing::{debug, instrument};
 
-use crate::{Event, Message, ModelClient, ModelError, RUN_CODE_TOOL_NAME, ToolCall, run_code_tool};
+use crate::{
+    CacheStats, Event, Message, ModelClient, ModelError, RUN_CODE_TOOL_NAME, ToolCall,
+    run_code_tool,
+};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -109,6 +112,7 @@ pub struct Agent {
     messages: Vec<Message>,
     max_turns: NonZeroUsize,
     tool_output_limit: usize,
+    stats: CacheStats,
 }
 
 impl std::fmt::Debug for Agent {
@@ -137,7 +141,14 @@ impl Agent {
             messages: vec![Message::system(SYSTEM_PROMPT)],
             max_turns,
             tool_output_limit: 65_536,
+            stats: CacheStats::default(),
         }
+    }
+
+    /// Returns running token and cache statistics.
+    #[must_use]
+    pub fn stats(&self) -> &CacheStats {
+        &self.stats
     }
 
     /// Sets the model-context byte limit without affecting full runtime values.
@@ -181,6 +192,15 @@ impl Agent {
                             });
                         }
                         content.push_str(&delta);
+                    }
+                    Event::Usage(usage) => {
+                        self.stats.record(&usage);
+                        tracing::info!(
+                            input_tokens = self.stats.input_tokens,
+                            cached_input_tokens = self.stats.cached_input_tokens,
+                            cache_hit_rate = self.stats.hit_rate(),
+                            "provider cache usage"
+                        );
                     }
                     Event::ToolCall(call) => {
                         tool_calls.push(call);
