@@ -108,6 +108,7 @@ pub struct Agent {
     host: Arc<dyn HostFns>,
     messages: Vec<Message>,
     max_turns: NonZeroUsize,
+    tool_output_limit: usize,
 }
 
 impl std::fmt::Debug for Agent {
@@ -135,7 +136,15 @@ impl Agent {
             host,
             messages: vec![Message::system(SYSTEM_PROMPT)],
             max_turns,
+            tool_output_limit: 65_536,
         }
+    }
+
+    /// Sets the model-context byte limit without affecting full runtime values.
+    #[must_use]
+    pub fn with_tool_output_limit(mut self, limit: usize) -> Self {
+        self.tool_output_limit = limit;
+        self
     }
 
     /// Borrows the append-only transcript, including after an error.
@@ -256,8 +265,10 @@ impl Agent {
 
     async fn execute_tool(&mut self, call: PreparedCall) -> Result<(), AgentError> {
         let output = self.runtime.run(&call.code, self.host.clone()).await?;
-        self.messages
-            .push(Message::tool(call.id, output.context_string()));
+        self.messages.push(Message::tool(
+            call.id,
+            output.context_string_limited(self.tool_output_limit),
+        ));
         Ok(())
     }
 }

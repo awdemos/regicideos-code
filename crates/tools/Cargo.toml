@@ -4,13 +4,23 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
-license.workspace = true
+license-file = "../../LICENSE"
 description = "Sandboxed host primitives for RegicideOS Code"
 
 [dependencies]
 async-trait.workspace = true
+cap-std.workspace = true
+futures-util.workspace = true
+glob.workspace = true
+monty-types.workspace = true
+regex.workspace = true
 regicideos-runtime = { path = "../runtime", version = "0.1.0" }
+reqwest.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
 
 [lints]
 workspace = true
