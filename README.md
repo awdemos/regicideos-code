@@ -80,6 +80,16 @@ Phase 2 acceptance tests run real embedded workers for three parallel calls, pat
 | OpenAI-compatible HTTP request and streaming response work | `client_posts_one_tool_and_streams_response` | Pass |
 | Single binary runs the three-turn loop end to end | `demo_runs_three_turn_session_end_to_end` | Pass |
 
+## Cache statistics and long commands
+
+Provider usage chunks update running token and cached-token totals through `tracing`. Each workspace persists totals in `.regicideos/stats.json`.
+
+```bash
+cargo run -p regicideos -- stats
+```
+
+`exec_wait` defaults to 240-second poll slices. A false result returns control without killing the process. The paused-clock test confirms five four-minute polls across a simulated 20-minute command.
+
 ## Phase 2 acceptance
 
 | Requirement | Test | Result |
@@ -90,6 +100,14 @@ Phase 2 acceptance tests run real embedded workers for three parallel calls, pat
 | Large values stay full internally and truncate on return | `large_output_is_full_for_program_and_truncated_on_return` | Pass |
 | File operations and process polling | `file_edit_grep_and_process_poll_work` | Pass |
 | Memory and host-call limits | `memory_and_host_call_limits_are_enforced` | Pass |
+
+## Phase 3 and 4 acceptance
+
+| Requirement | Test | Result |
+|---|---|---|
+| Stable request bytes through the last prior message | `request_prefix_is_stable_when_messages_are_appended` | Pass |
+| Cached-token usage decoding | `usage_chunks_update_cache_statistics` | Pass |
+| Twenty-minute command polls at four-minute intervals | `twenty_minute_command_polls_at_four_minute_intervals` | Pass |
 
 ## Open Phase 1 risks
 
