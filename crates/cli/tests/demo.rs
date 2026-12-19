@@ -14,6 +14,6 @@ fn demo_runs_three_turn_session_end_to_end() {
     );
     assert_eq!(
         String::from_utf8(output.stdout).expect("stdout is UTF-8"),
-        "Fixed the parser and verified the tests.\n"
+        "Scripted demo complete: two mocked run_code calls; no Python was executed.\n"
     );
 }

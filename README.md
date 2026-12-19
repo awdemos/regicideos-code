@@ -34,7 +34,7 @@ cargo run -p regicideos -- demo
 Expected output:
 
 ```text
-Fixed the parser and verified the tests.
+Scripted demo complete: two mocked run_code calls; no Python was executed.
 ```
 
 The demo drives the real agent loop with two scripted `run_code` calls followed by a final assistant response.
@@ -51,9 +51,23 @@ The client sends `POST /chat/completions` with `stream: true`, bearer authentica
 
 The HTTP tests use a local server. No external provider request is made by the test suite or demo.
 
-## Monty feature audit
+## Run a configured provider
 
-Monty is not included in Phase 1. Its current API, supported Python syntax, async host calls, concurrency mechanism, timeout interruption, and memory controls must be verified from crate documentation and source before the Phase 2 backend is implemented. No unsupported-feature list is claimed yet.
+Set `OPENAI_API_KEY` and `OPENAI_MODEL`, optionally `OPENAI_BASE_URL`, then run:
+
+```bash
+cargo run -p regicideos -- run "Inspect this workspace and summarize the build state"
+```
+
+The command uses the local Monty subprocess runtime and workspace host. Provider charges are separate from the free local harness.
+
+## Monty 1.7.0 feature audit
+
+The runtime pins Monty 1.7.0 and `salsa` 0.28.5 to match the upstream lockfile. It supports `async def`, `await`, `asyncio.run`, `asyncio.gather`, `asyncio.create_task`, `asyncio.wait`, `asyncio.sleep`, `match`, simple classes, comprehensions, and the documented standard-library subset.
+
+Unsupported or restricted features include generator functions, `del`, exception groups, PEP 695 aliases, metaclasses, method decorators, `async with`, `async for`, async comprehensions, third-party packages, `asyncio.wait_for`, `TaskGroup`, and an exposed event loop. Coroutines are single-shot, gather starts only when awaited, and concurrency is cooperative and host-driven. See the [versioned limitations index](https://github.com/pydantic/monty/blob/v1.7.0/docs/limitations/index.md) and [asyncio limitations](https://github.com/pydantic/monty/blob/v1.7.0/docs/limitations/asyncio.md).
+
+Phase 2 acceptance tests run real embedded workers for three parallel calls, path escapes, infinite-loop timeout, memory and host-call limits, full internal outputs with return truncation, file operations, and process polling.
 
 ## Phase 1 acceptance
 
@@ -65,6 +79,17 @@ Monty is not included in Phase 1. Its current API, supported Python syntax, asyn
 | Fragmented SSE and streamed tool arguments decode correctly | `sse_decoder_handles_every_split_and_assembles_tool_calls` | Pass |
 | OpenAI-compatible HTTP request and streaming response work | `client_posts_one_tool_and_streams_response` | Pass |
 | Single binary runs the three-turn loop end to end | `demo_runs_three_turn_session_end_to_end` | Pass |
+
+## Phase 2 acceptance
+
+| Requirement | Test | Result |
+|---|---|---|
+| Three parallel host calls join into a small summary | `three_parallel_calls_return_only_a_small_summary` | Pass |
+| Workspace path escapes are rejected | `path_escape_is_rejected` | Pass |
+| Infinite loops stop at the whole-run deadline | `infinite_loop_is_killed_by_timeout` | Pass |
+| Large values stay full internally and truncate on return | `large_output_is_full_for_program_and_truncated_on_return` | Pass |
+| File operations and process polling | `file_edit_grep_and_process_poll_work` | Pass |
+| Memory and host-call limits | `memory_and_host_call_limits_are_enforced` | Pass |
 
 ## Open Phase 1 risks
 
