@@ -115,6 +115,10 @@ Compaction snapshots at 70% of the configured hard token threshold. A background
 | Cached-token usage decoding | `usage_chunks_update_cache_statistics` | Pass |
 | Twenty-minute command polls at four-minute intervals | `twenty_minute_command_polls_at_four_minute_intervals` | Pass |
 
+## Event handlers and Decider
+
+`on(event_pattern, code)` persists handlers in `.regicideos/handlers.json`. Handlers execute through Monty without the main model and can read the current event with `event_context()`. `decide(question, context)` uses a separately configured cheaper client. Only the exact string `escalate` triggers the main model.
+
 ## Phase 5 and 6 acceptance
 
 | Requirement | Test | Result |
@@ -123,6 +127,13 @@ Compaction snapshots at 70% of the configured hard token threshold. A background
 | Main loop does not wait for a background summary | `main_loop_does_not_wait_for_summary` | Pass |
 | Post-snapshot messages survive the swap | `post_snapshot_messages_survive_summary_swap` | Pass |
 | Hard-threshold blocking works | `hard_threshold_waits_for_summary` | Pass |
+
+## Phase 7 acceptance
+
+| Requirement | Test | Result |
+|---|---|---|
+| 100 events produce one main-model call and handlers persist | `one_hundred_events_produce_one_main_model_call_and_handlers_persist` | Pass |
+| Decider routes to the cheaper model and escalates once | `decider_routes_to_cheaper_model_and_escalates_once` | Pass |
 
 ## Open Phase 1 risks
 

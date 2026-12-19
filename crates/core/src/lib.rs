@@ -1,12 +1,14 @@
 //! Append-only code-mode agent loop and streaming model clients.
 
 mod agent;
+mod decider;
 mod message;
 mod model;
 pub mod openai;
 mod skills;
 
 pub use agent::{Agent, AgentError, SYSTEM_PROMPT, Session};
+pub use decider::ModelDecider;
 pub use message::{Message, Role, ToolCall};
 pub use model::{
     CacheStats, Event, EventStream, MockModel, ModelClient, ModelError, ModelResponse,

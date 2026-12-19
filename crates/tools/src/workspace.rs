@@ -8,13 +8,14 @@ use std::{
     time::Duration,
 };
 
+use crate::events::EventStore;
 use async_trait::async_trait;
 use cap_std::{ambient_authority, fs::Dir};
 use futures_util::StreamExt;
 use glob::Pattern;
 use regex::Regex;
 use regicideos_runtime::{
-    HostArguments, HostError, HostFns, SkillLookup, ToolDescriptor, Workspace,
+    CodeRuntime, Decider, HostArguments, HostError, HostFns, SkillLookup, ToolDescriptor, Workspace,
 };
 use serde_json::{Value, json};
 use tokio::{
@@ -32,6 +33,10 @@ pub struct WorkspaceHost {
     processes: Arc<ProcessRegistry>,
     http: reqwest::Client,
     skills: Option<Arc<dyn SkillLookup>>,
+    events: Arc<Mutex<EventStore>>,
+    decider: Option<Arc<dyn Decider>>,
+    runtime: Option<Arc<dyn CodeRuntime>>,
+    current_context: Arc<Mutex<Option<Value>>>,
 }
 
 impl std::fmt::Debug for WorkspaceHost {
@@ -114,13 +119,32 @@ impl WorkspaceHost {
                 name: "fetch".to_owned(),
                 message: error.to_string(),
             })?;
+        let events = EventStore::load(workspace.root().join(".regicideos/handlers.json"))?;
         Ok(Self {
             workspace,
             dir,
             processes: Arc::new(ProcessRegistry::default()),
             http,
             skills: None,
+            events: Arc::new(Mutex::new(events)),
+            decider: None,
+            runtime: None,
+            current_context: Arc::new(Mutex::new(None)),
         })
+    }
+
+    /// Adds the runtime used to execute persisted handlers.
+    #[must_use]
+    pub fn with_event_runtime(mut self, runtime: Arc<dyn CodeRuntime>) -> Self {
+        self.runtime = Some(runtime);
+        self
+    }
+
+    /// Adds a separately configured model for handler decisions.
+    #[must_use]
+    pub fn with_decider(mut self, decider: Arc<dyn Decider>) -> Self {
+        self.decider = Some(decider);
+        self
     }
 
     /// Adds hierarchical skill lookup to `describe`.
@@ -367,6 +391,81 @@ impl WorkspaceHost {
         Ok(json!({"query": query, "results": results}))
     }
 
+    fn on(
+        &self,
+        arguments: &HostArguments,
+    ) -> impl std::future::Future<Output = Result<Value, HostError>> {
+        let result = (|| {
+            let pattern = arguments.string(0, "on")?.to_owned();
+            let code = arguments.string(1, "on")?.to_owned();
+            self.events
+                .lock()
+                .expect("event store lock poisoned")
+                .register(pattern, code)?;
+            Ok(json!({"registered": true}))
+        })();
+        std::future::ready(result)
+    }
+
+    async fn decide(&self, arguments: HostArguments) -> Result<Value, HostError> {
+        let decider = self
+            .decider
+            .as_ref()
+            .ok_or_else(|| HostError::Unsupported {
+                name: "decide".to_owned(),
+            })?;
+        let question = arguments.string(0, "decide")?;
+        let context = arguments.positional.get(1).cloned().unwrap_or(Value::Null);
+        decider.decide(question, context).await
+    }
+
+    async fn emit_handlers(
+        &self,
+        event_pattern: &str,
+        context: Value,
+    ) -> Result<Vec<String>, HostError> {
+        let runtime = self
+            .runtime
+            .as_ref()
+            .ok_or_else(|| HostError::Unsupported {
+                name: "on".to_owned(),
+            })?;
+        let handlers = self
+            .events
+            .lock()
+            .expect("event store lock poisoned")
+            .matching(event_pattern);
+        let mut outcomes = Vec::new();
+        for handler in handlers {
+            *self.current_context.lock().expect("event context lock") = Some(context.clone());
+            let output = runtime
+                .run(&handler.code, Arc::new(self.clone_for_handlers()?))
+                .await
+                .map_err(|error| HostError::Operation {
+                    name: "on".to_owned(),
+                    message: error.to_string(),
+                })?;
+            if let Some(outcome) = output.value().as_str() {
+                outcomes.push(outcome.to_owned());
+            }
+        }
+        Ok(outcomes)
+    }
+
+    fn clone_for_handlers(&self) -> Result<Self, HostError> {
+        Ok(Self {
+            workspace: self.workspace.clone(),
+            dir: self.dir()?,
+            processes: self.processes.clone(),
+            http: self.http.clone(),
+            skills: self.skills.clone(),
+            events: self.events.clone(),
+            decider: self.decider.clone(),
+            runtime: self.runtime.clone(),
+            current_context: self.current_context.clone(),
+        })
+    }
+
     fn exec_start(
         &self,
         arguments: &HostArguments,
@@ -469,6 +568,14 @@ impl HostFns for WorkspaceHost {
             "search" => self.search(arguments).await,
             "exec_start" => self.exec_start(&arguments).await,
             "exec_wait" => self.exec_wait(arguments).await,
+            "on" => self.on(&arguments).await,
+            "decide" => self.decide(arguments).await,
+            "event_context" => Ok(self
+                .current_context
+                .lock()
+                .expect("event context lock")
+                .clone()
+                .unwrap_or(Value::Null)),
             "describe" => {
                 let name = arguments.string(0, "describe")?;
                 if let Some(skills) = &self.skills
@@ -506,6 +613,10 @@ impl HostFns for WorkspaceHost {
     fn list_tools(&self) -> Vec<ToolDescriptor> {
         descriptors()
     }
+
+    async fn emit(&self, event_pattern: &str, context: Value) -> Result<Vec<String>, HostError> {
+        self.emit_handlers(event_pattern, context).await
+    }
 }
 
 fn descriptors() -> Vec<ToolDescriptor> {
@@ -522,6 +633,9 @@ fn descriptors() -> Vec<ToolDescriptor> {
         ("exec_wait", "Poll a process and return output when done."),
         ("describe", "Describe one primitive by name."),
         ("list_tools", "List every available primitive."),
+        ("on", "Register a persisted event handler."),
+        ("decide", "Ask the cheaper decider model."),
+        ("event_context", "Read the current event context."),
     ]
     .into_iter()
     .map(|(name, description)| ToolDescriptor {
