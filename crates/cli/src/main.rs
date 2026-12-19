@@ -1,3 +1,4 @@
+mod bench;
 mod monty_worker;
 
 use std::{num::NonZeroUsize, sync::Arc};
@@ -31,6 +32,17 @@ enum Command {
         #[arg(long, default_value = "32")]
         max_turns: NonZeroUsize,
     },
+    /// Runs a YAML benchmark task list.
+    Bench {
+        /// YAML file containing prompt, setup, and checker entries.
+        tasks: std::path::PathBuf,
+        /// Expose primitives as separate tools instead of code mode.
+        #[arg(long)]
+        baseline: bool,
+        /// Use deterministic local model scripts.
+        #[arg(long)]
+        mock: bool,
+    },
     /// Prints accumulated provider token and cache statistics.
     Stats,
     #[command(hide = true)]
@@ -49,6 +61,11 @@ async fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
         Command::Demo => demo().await,
         Command::Run { prompt, max_turns } => run(prompt, max_turns).await,
+        Command::Bench {
+            tasks,
+            baseline,
+            mock,
+        } => bench::run(tasks, baseline, mock).await,
         Command::Stats => show_stats(),
         Command::Subprocess => {
             let code = monty_worker::run(false);

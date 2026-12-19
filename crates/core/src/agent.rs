@@ -94,7 +94,14 @@ impl std::fmt::Debug for Session<'_> {
     }
 }
 
-impl Session<'_> {
+impl<'a> Session<'a> {
+    pub(crate) fn new(messages: &'a [Message], final_response: String) -> Self {
+        Self {
+            messages,
+            final_response,
+        }
+    }
+
     /// Borrows every message in append order.
     #[must_use]
     pub fn messages(&self) -> &[Message] {

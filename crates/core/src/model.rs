@@ -108,6 +108,8 @@ pub struct ModelResponse {
     pub content: String,
     /// Complete tool calls requested by this response.
     pub tool_calls: Vec<ToolCall>,
+    /// Optional usage emitted before the terminal event.
+    pub usage: Option<Usage>,
 }
 
 impl ModelResponse {
@@ -117,6 +119,7 @@ impl ModelResponse {
         Self {
             content: content.into(),
             tool_calls: Vec::new(),
+            usage: None,
         }
     }
 
@@ -126,15 +129,26 @@ impl ModelResponse {
         Self {
             content: String::new(),
             tool_calls: vec![ToolCall::run_code(id, code)],
+            usage: None,
         }
     }
 
+    /// Attaches usage to this scripted response.
+    #[must_use]
+    pub fn with_usage(mut self, usage: Usage) -> Self {
+        self.usage = Some(usage);
+        self
+    }
+
     fn into_events(self) -> Vec<Event> {
-        let mut events = Vec::with_capacity(self.tool_calls.len() + 2);
+        let mut events = Vec::with_capacity(self.tool_calls.len() + 3);
         if !self.content.is_empty() {
             events.push(Event::TextDelta(self.content));
         }
         events.extend(self.tool_calls.into_iter().map(Event::ToolCall));
+        if let Some(usage) = self.usage {
+            events.push(Event::Usage(usage));
+        }
         events.push(Event::Finished);
         events
     }

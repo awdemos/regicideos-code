@@ -25,3 +25,4 @@ Each model turn collects one streamed assistant response. Every requested `run_c
 15. One compaction runs per user `run` call. This prevents recursive summaries while retaining asynchronous behavior and allowing later user runs to compact again.
 16. Skill frontmatter intentionally supports the spec's `name` and `description` fields only. Other Hermes frontmatter is preserved in the document but not interpreted by this loader.
 17. Phase 7 adds `on`, `decide`, and `event_context` to the twelve base primitives. These are event-specific capabilities loaded with the same deferred tool descriptions rather than an expanded upfront prompt.
+18. Baseline tools use the same `positional` and `keyword` JSON envelope as the host boundary instead of provider-specific schemas for every primitive. This keeps A/B semantics identical and avoids inventing per-provider parameter conventions.

@@ -103,6 +103,7 @@ async fn invalid_batch_has_zero_side_effects() {
     let model = Arc::new(MockModel::new([ModelResponse {
         content: String::new(),
         tool_calls: vec![ToolCall::run_code("good", "side_effect()"), invalid],
+        usage: None,
     }]));
     let runtime = Arc::new(RecordingRuntime::default());
     let mut agent = Agent::new(
@@ -130,6 +131,7 @@ async fn strict_arguments_and_call_ids_are_prevalidated() {
         let model = Arc::new(MockModel::new([ModelResponse {
             content: String::new(),
             tool_calls: vec![call],
+            usage: None,
         }]));
         let runtime = Arc::new(RecordingRuntime::default());
         let mut agent = Agent::new(
@@ -153,6 +155,7 @@ async fn strict_arguments_and_call_ids_are_prevalidated() {
     let model = Arc::new(MockModel::new([ModelResponse {
         content: String::new(),
         tool_calls: calls,
+        usage: None,
     }]));
     let runtime = Arc::new(RecordingRuntime::default());
     let mut agent = Agent::new(

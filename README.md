@@ -128,12 +128,33 @@ Compaction snapshots at 70% of the configured hard token threshold. A background
 | Post-snapshot messages survive the swap | `post_snapshot_messages_survive_summary_swap` | Pass |
 | Hard-threshold blocking works | `hard_threshold_waits_for_summary` | Pass |
 
+## Evaluation harness
+
+Run the five sample tasks in code mode or separate-tool baseline mode:
+
+```bash
+cargo run -p regicideos -- bench bench/tasks.yaml --mock
+cargo run -p regicideos -- bench bench/tasks.yaml --mock --baseline
+```
+
+The report includes pass rate, cost per task, model round trips, input tokens, and cache hit rate. Set `REGICIDEOS_INPUT_COST_PER_MILLION` and `REGICIDEOS_OUTPUT_COST_PER_MILLION` for nonzero cost reporting. Real provider runs omit `--mock`; deterministic local runs include it.
+
+Current mock results: both modes pass all five tasks. Code mode averages 2.0 model round trips, baseline averages 2.4, with 1,000 versus 1,200 total input tokens and an 80% cache hit rate.
+
 ## Phase 7 acceptance
 
 | Requirement | Test | Result |
 |---|---|---|
 | 100 events produce one main-model call and handlers persist | `one_hundred_events_produce_one_main_model_call_and_handlers_persist` | Pass |
 | Decider routes to the cheaper model and escalates once | `decider_routes_to_cheaper_model_and_escalates_once` | Pass |
+
+## Evaluation acceptance
+
+| Requirement | Test | Result |
+|---|---|---|
+| Five sample tasks pass in code mode | `regicideos bench bench/tasks.yaml --mock` | Pass: 5/5 |
+| Five sample tasks pass with separate baseline tools | `regicideos bench bench/tasks.yaml --mock --baseline` | Pass: 5/5 |
+| Metrics include pass rate, cost, round trips, input tokens, and cache hit rate | JSON reports inspected | Pass |
 
 ## Open Phase 1 risks
 
