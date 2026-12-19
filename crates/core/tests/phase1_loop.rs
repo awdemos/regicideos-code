@@ -21,7 +21,7 @@ async fn three_turn_session_matches_golden_transcript() {
         RunOutput::string("3 findings"),
         RunOutput::string("summary ready"),
     ]));
-    let agent = Agent::new(
+    let mut agent = Agent::new(
         model,
         runtime,
         Arc::new(NoopHost),
@@ -44,7 +44,7 @@ async fn model_request_limit_stops_the_loop() {
         "inspect()",
     )]));
     let runtime = Arc::new(MockRuntime::new([RunOutput::string("done")]));
-    let agent = Agent::new(model, runtime, Arc::new(NoopHost), NonZeroUsize::MIN);
+    let mut agent = Agent::new(model, runtime, Arc::new(NoopHost), NonZeroUsize::MIN);
 
     let error = agent
         .run("This needs another turn")

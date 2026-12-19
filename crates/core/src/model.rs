@@ -17,6 +17,8 @@ pub struct ToolDefinition {
     pub description: String,
     /// Portable `JSON` schema for providers without freeform tool inputs.
     pub parameters: Value,
+    /// Whether the provider should enforce the schema strictly.
+    pub strict: bool,
 }
 
 /// One streamed model event.
@@ -69,12 +71,33 @@ impl ModelResponse {
     }
 }
 
+/// Sanitized transport failure with a private reqwest source.
+#[derive(Debug, Error)]
+#[error("model transport failed: {message}")]
+pub struct TransportError {
+    message: String,
+    #[source]
+    source: reqwest::Error,
+}
+
+impl TransportError {
+    pub(crate) fn new(error: reqwest::Error) -> Self {
+        let error = error.without_url();
+        let message = error.to_string();
+        Self {
+            message,
+            source: error,
+        }
+    }
+}
+
 /// Failures produced by a model provider or scripted model.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum ModelError {
     /// The `HTTP` provider request or response stream failed.
-    #[error("model transport failed: {0}")]
-    Transport(#[from] reqwest::Error),
+    #[error(transparent)]
+    Transport(#[from] TransportError),
     /// The provider returned malformed streaming data.
     #[error("model response decoding failed: {message}")]
     Decode {
@@ -82,12 +105,12 @@ pub enum ModelError {
         message: String,
     },
     /// The provider rejected a request.
-    #[error("model provider returned `HTTP` {status}: {body}")]
+    #[error("model provider returned `HTTP` {status}: {code}")]
     Provider {
-        /// `HTTP` status code.
-        status: reqwest::StatusCode,
-        /// Sanitized response body supplied by the provider.
-        body: String,
+        /// Numeric `HTTP` status code.
+        status: u16,
+        /// Bounded provider code or a generic rejection description.
+        code: String,
     },
     /// Required provider configuration is absent or invalid.
     #[error("invalid model configuration: {message}")]

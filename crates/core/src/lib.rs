@@ -9,6 +9,7 @@ pub use agent::{Agent, AgentError, SYSTEM_PROMPT, Session};
 pub use message::{Message, Role, ToolCall};
 pub use model::{
     Event, EventStream, MockModel, ModelClient, ModelError, ModelResponse, ToolDefinition,
+    TransportError,
 };
 
 /// The only tool exposed to the main model in code mode.
@@ -20,6 +21,7 @@ pub fn run_code_tool() -> ToolDefinition {
     ToolDefinition {
         name: RUN_CODE_TOOL_NAME.to_owned(),
         description: "Run a short Python program that composes host functions. Return only the value needed for the next model step.".to_owned(),
+        strict: true,
         parameters: serde_json::json!({
             "type": "object",
             "properties": {
