@@ -11,6 +11,7 @@ description = "Code execution contracts and Monty runtime for RegicideOS Code"
 async-trait.workspace = true
 monty-pool.workspace = true
 monty-types.workspace = true
+reqwest.workspace = true
 salsa.workspace = true
 salsa-macro-rules.workspace = true
 serde.workspace = true

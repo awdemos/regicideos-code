@@ -128,6 +128,23 @@ Compaction snapshots at 70% of the configured hard token threshold. A background
 | Post-snapshot messages survive the swap | `post_snapshot_messages_survive_summary_swap` | Pass |
 | Hard-threshold blocking works | `hard_threshold_waits_for_summary` | Pass |
 
+## Account-connected cloud runtime
+
+Authorize a device, then use the paid cloud runtime:
+
+```bash
+regicideos login
+regicideos run --cloud "Analyze the build logs"
+```
+
+Tokens are stored with mode 0600 under `~/.config/regicideos/token.json`, or `REGICIDEOS_CONFIG_HOME` when set. The website checks entitlement before proxying execution to the separate Rust backend. Serve that backend with:
+
+```bash
+CODE_TRUSTED_SECRET=<shared-secret> regicideos cloud --listen 127.0.0.1:8080
+```
+
+The backend enforces account, plan, run ID, request-size, concurrency, and whole-run limits. Paid plans are activated only after verified Stripe events. Live activation and deployment require the owner NCO.
+
 ## Evaluation harness
 
 Run the five sample tasks in code mode or separate-tool baseline mode:
@@ -147,6 +164,17 @@ Current mock results: both modes pass all five tasks. Code mode averages 2.0 mod
 |---|---|---|
 | 100 events produce one main-model call and handlers persist | `one_hundred_events_produce_one_main_model_call_and_handlers_persist` | Pass |
 | Decider routes to the cheaper model and escalates once | `decider_routes_to_cheaper_model_and_escalates_once` | Pass |
+
+## Cloud acceptance
+
+| Requirement | Test | Result |
+|---|---|---|
+| Device approval returns an approved CLI token | `device authorization returns an approved CLI token` | Pass |
+| Paid execution forwards account, plan, run ID, and code | `paid execution proxies account, plan, run id, and code` | Pass |
+| Free plan cannot use paid cloud | `free plan cannot use paid cloud execution` | Pass |
+| Stripe activation works once per event | `valid Stripe webhook activates paid entitlement once` | Pass |
+| Backend health, paid execution, and plan gate | `backend_health_paid_execution_and_plan_gate_work` | Pass |
+| Payload limit | `oversized execution payload is rejected` | Pass |
 
 ## Evaluation acceptance
 

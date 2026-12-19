@@ -2367,11 +2367,13 @@ dependencies = [
  "regicideos-core",
  "regicideos-runtime",
  "regicideos-tools",
+ "reqwest",
  "serde",
  "serde_json",
  "serde_yaml",
  "tempfile",
  "tokio",
+ "tracing",
  "tracing-subscriber",
 ]
 
@@ -2401,6 +2403,7 @@ dependencies = [
  "async-trait",
  "monty-pool",
  "monty-types",
+ "reqwest",
  "salsa",
  "salsa-macro-rules",
  "serde",

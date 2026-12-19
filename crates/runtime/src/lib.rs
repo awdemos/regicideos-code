@@ -1,5 +1,6 @@
 //! Code execution contracts and the Monty subprocess runtime.
 
+mod cloud;
 mod convert;
 mod monty;
 
@@ -17,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
+pub use cloud::CloudRuntime;
 pub use monty::MontyRuntime;
 
 /// Typed positional and keyword arguments for one host primitive.

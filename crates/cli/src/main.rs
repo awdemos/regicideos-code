@@ -1,4 +1,6 @@
 mod bench;
+mod cloud_server;
+mod login;
 mod monty_worker;
 
 use std::{num::NonZeroUsize, sync::Arc};
@@ -9,7 +11,9 @@ static ALLOC: monty_alloc::LimitedAllocator = monty_alloc::LimitedAllocator;
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use regicideos_core::{Agent, CacheStats, MockModel, ModelResponse, openai::OpenAIClient};
-use regicideos_runtime::{ExecutionPolicy, MockRuntime, MontyRuntime, RunOutput, Workspace};
+use regicideos_runtime::{
+    CloudRuntime, ExecutionPolicy, MockRuntime, MontyRuntime, RunOutput, Workspace,
+};
 use regicideos_tools::{NoopHost, WorkspaceHost};
 use tracing_subscriber::EnvFilter;
 
@@ -31,6 +35,21 @@ enum Command {
         /// Maximum number of model requests.
         #[arg(long, default_value = "32")]
         max_turns: NonZeroUsize,
+        /// Execute Python on the paid account runtime.
+        #[arg(long)]
+        cloud: bool,
+    },
+    /// Authorize this CLI with your `RegicideOS` account.
+    Login {
+        /// Website base URL.
+        #[arg(long, default_value = "https://regicideos.com")]
+        api_base: String,
+    },
+    /// Serves the paid cloud execution backend.
+    Cloud {
+        /// Address to bind.
+        #[arg(long, default_value = "127.0.0.1:8080")]
+        listen: std::net::SocketAddr,
     },
     /// Runs a YAML benchmark task list.
     Bench {
@@ -60,7 +79,18 @@ async fn main() -> anyhow::Result<()> {
 
     match Cli::parse().command {
         Command::Demo => demo().await,
-        Command::Run { prompt, max_turns } => run(prompt, max_turns).await,
+        Command::Run {
+            prompt,
+            max_turns,
+            cloud,
+        } => run(prompt, max_turns, cloud).await,
+        Command::Login { api_base } => login::login(api_base).await,
+        Command::Cloud { listen } => {
+            let secret =
+                std::env::var("CODE_TRUSTED_SECRET").context("CODE_TRUSTED_SECRET must be set")?;
+            let workspace = Workspace::new(std::env::current_dir()?)?;
+            cloud_server::serve(listen, secret, workspace).await
+        }
         Command::Bench {
             tasks,
             baseline,
@@ -77,10 +107,15 @@ async fn main() -> anyhow::Result<()> {
     }
 }
 
-async fn run(prompt: String, max_turns: NonZeroUsize) -> anyhow::Result<()> {
+async fn run(prompt: String, max_turns: NonZeroUsize, cloud: bool) -> anyhow::Result<()> {
     let model = Arc::new(OpenAIClient::from_env()?);
     let workspace = Workspace::new(std::env::current_dir()?)?;
-    let runtime = Arc::new(MontyRuntime::new(workspace.clone(), ExecutionPolicy::default()).await?);
+    let runtime: Arc<dyn regicideos_runtime::CodeRuntime> = if cloud {
+        let token = login::load_token()?;
+        Arc::new(CloudRuntime::new(token.api_base, token.access_token)?)
+    } else {
+        Arc::new(MontyRuntime::new(workspace.clone(), ExecutionPolicy::default()).await?)
+    };
     let host = Arc::new(WorkspaceHost::new(workspace.clone())?);
     let mut agent = Agent::new(model, runtime, host, max_turns);
     let session = agent.run(&prompt).await?;
