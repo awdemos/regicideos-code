@@ -38,4 +38,4 @@ For website integration also run `node --test worker/index.test.mjs`, `python3 s
 
 ## Current release gate
 
-The OpenAI client remains blocked for real provider use until the Phase 1 adversarial findings in `docs/reviews/phase-1-adversarial.md` are fixed. Monty execution, account billing, paid entitlements, and cloud execution require their respective acceptance tests before being described as working.
+All seven phases, the benchmark, account-connected cloud execution, and packaging are implemented and locally verified. The real Durable Object store passed initialization and rate-limit checks. Live provider, Stripe lifecycle, installed systemd service, and production deployment remain separate release checks and require the owner NCO.
