@@ -44,7 +44,7 @@ async fn demo() -> anyhow::Result<()> {
         RunOutput::string("3 findings"),
         RunOutput::string("summary ready"),
     ]));
-    let agent = Agent::new(
+    let mut agent = Agent::new(
         model,
         runtime,
         Arc::new(NoopHost),

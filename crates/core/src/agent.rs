@@ -9,7 +9,14 @@ use tracing::{debug, instrument};
 use crate::{Event, Message, ModelClient, ModelError, RUN_CODE_TOOL_NAME, ToolCall, run_code_tool};
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RunCodeArguments {
+    code: String,
+}
+
+#[derive(Debug)]
+struct PreparedCall {
+    id: String,
     code: String,
 }
 
@@ -37,20 +44,54 @@ pub enum AgentError {
         /// Configured model request limit.
         max_turns: usize,
     },
+    /// The provider returned no text and no tool calls.
+    #[error("model returned an empty response")]
+    EmptyResponse,
+    /// Tool-call IDs must be nonempty and unique within a response.
+    #[error("invalid tool-call correlation: {message}")]
+    InvalidToolCallId {
+        /// Validation failure detail.
+        message: String,
+    },
+    /// A response exceeded a configured safety budget.
+    #[error("model response exceeded the {resource} limit of {limit} bytes")]
+    ResponseLimit {
+        /// Bounded response component.
+        resource: &'static str,
+        /// Configured byte limit.
+        limit: usize,
+    },
+    /// A response requested too many runtime executions.
+    #[error("model requested {actual} tool calls; the limit is {limit}")]
+    ToolCallLimit {
+        /// Calls requested by the model.
+        actual: usize,
+        /// Configured call limit.
+        limit: usize,
+    },
 }
 
-/// A completed session with its full append-only transcript.
-#[derive(Debug)]
-pub struct Session {
-    messages: Vec<Message>,
+/// A completed session borrowing its full append-only transcript.
+pub struct Session<'a> {
+    messages: &'a [Message],
     final_response: String,
 }
 
-impl Session {
+impl std::fmt::Debug for Session<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Session")
+            .field("message_count", &self.messages.len())
+            .field("response_bytes", &self.final_response.len())
+            .finish()
+    }
+}
+
+impl Session<'_> {
     /// Borrows every message in append order.
     #[must_use]
     pub fn messages(&self) -> &[Message] {
-        &self.messages
+        self.messages
     }
 
     /// Borrows the final assistant text.
@@ -97,6 +138,12 @@ impl Agent {
         }
     }
 
+    /// Borrows the append-only transcript, including after an error.
+    #[must_use]
+    pub fn messages(&self) -> &[Message] {
+        &self.messages
+    }
+
     /// Runs until the model answers without a tool call or reaches the turn limit.
     ///
     /// # Errors
@@ -104,7 +151,7 @@ impl Agent {
     /// Returns provider, decoding, or runtime failures, an unknown tool error, or
     /// [`AgentError::MaxTurnsExceeded`] when the final permitted response still calls a tool.
     #[instrument(skip(self, prompt))]
-    pub async fn run(mut self, prompt: &str) -> Result<Session, AgentError> {
+    pub async fn run(&mut self, prompt: &str) -> Result<Session<'_>, AgentError> {
         self.messages.push(Message::user(prompt));
 
         for turn in 1..=self.max_turns.get() {
@@ -113,28 +160,58 @@ impl Agent {
             let mut stream = self.model.complete(&self.messages, &tools);
             let mut content = String::new();
             let mut tool_calls = Vec::new();
+            let mut saw_finished = false;
 
             while let Some(event) = stream.next().await {
                 match event? {
-                    Event::TextDelta(delta) => content.push_str(&delta),
-                    Event::ToolCall(call) => tool_calls.push(call),
-                    Event::Finished => {}
+                    Event::TextDelta(delta) => {
+                        if content.len().saturating_add(delta.len()) > 1_048_576 {
+                            return Err(AgentError::ResponseLimit {
+                                resource: "assistant content",
+                                limit: 1_048_576,
+                            });
+                        }
+                        content.push_str(&delta);
+                    }
+                    Event::ToolCall(call) => {
+                        tool_calls.push(call);
+                        if tool_calls.len() > 16 {
+                            return Err(AgentError::ToolCallLimit {
+                                actual: tool_calls.len(),
+                                limit: 16,
+                            });
+                        }
+                    }
+                    Event::Finished => {
+                        saw_finished = true;
+                        break;
+                    }
                 }
             }
             drop(stream);
+            if !saw_finished {
+                return Err(ModelError::Decode {
+                    message: "model stream ended before its terminal event".to_owned(),
+                }
+                .into());
+            }
 
             let has_tool_calls = !tool_calls.is_empty();
+            if content.is_empty() && !has_tool_calls {
+                return Err(AgentError::EmptyResponse);
+            }
             self.messages
                 .push(Message::assistant(content.clone(), tool_calls.clone()));
 
             if !has_tool_calls {
                 return Ok(Session {
-                    messages: self.messages,
+                    messages: &self.messages,
                     final_response: content,
                 });
             }
 
-            for call in tool_calls {
+            let prepared = Self::prevalidate(tool_calls)?;
+            for call in prepared {
                 self.execute_tool(call).await?;
             }
         }
@@ -144,13 +221,41 @@ impl Agent {
         })
     }
 
-    async fn execute_tool(&mut self, call: ToolCall) -> Result<(), AgentError> {
-        if call.name != RUN_CODE_TOOL_NAME {
-            return Err(AgentError::UnknownTool(call.name));
-        }
+    fn prevalidate(calls: Vec<ToolCall>) -> Result<Vec<PreparedCall>, AgentError> {
+        let mut ids = std::collections::BTreeSet::new();
+        calls
+            .into_iter()
+            .map(|call| {
+                if call.id.is_empty() {
+                    return Err(AgentError::InvalidToolCallId {
+                        message: "tool-call id is empty".to_owned(),
+                    });
+                }
+                if !ids.insert(call.id.clone()) {
+                    return Err(AgentError::InvalidToolCallId {
+                        message: format!("duplicate tool-call id: {}", call.id),
+                    });
+                }
+                if call.name != RUN_CODE_TOOL_NAME {
+                    return Err(AgentError::UnknownTool(call.name));
+                }
+                if call.arguments.len() > 262_144 {
+                    return Err(AgentError::ResponseLimit {
+                        resource: "run_code arguments",
+                        limit: 262_144,
+                    });
+                }
+                let arguments: RunCodeArguments = serde_json::from_str(&call.arguments)?;
+                Ok(PreparedCall {
+                    id: call.id,
+                    code: arguments.code,
+                })
+            })
+            .collect()
+    }
 
-        let arguments: RunCodeArguments = serde_json::from_str(&call.arguments)?;
-        let output = self.runtime.run(&arguments.code, self.host.clone()).await?;
+    async fn execute_tool(&mut self, call: PreparedCall) -> Result<(), AgentError> {
+        let output = self.runtime.run(&call.code, self.host.clone()).await?;
         self.messages
             .push(Message::tool(call.id, output.context_string()));
         Ok(())

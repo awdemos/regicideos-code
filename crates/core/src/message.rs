@@ -37,19 +37,15 @@ impl ToolCall {
     }
 }
 
-/// One immutable entry in the append-only conversation log.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// One validated entry in the append-only conversation log.
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Message {
-    /// Author role.
-    pub role: Role,
-    /// Correlates a tool result with its assistant tool call.
+    role: Role,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tool_call_id: Option<String>,
-    /// Text content, or an empty string for a tool-only assistant response.
-    pub content: String,
-    /// Tool calls made by an assistant response.
+    tool_call_id: Option<String>,
+    content: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tool_calls: Vec<ToolCall>,
+    tool_calls: Vec<ToolCall>,
 }
 
 impl Message {
@@ -87,6 +83,30 @@ impl Message {
         }
     }
 
+    /// Returns the author role.
+    #[must_use]
+    pub fn role(&self) -> Role {
+        self.role
+    }
+
+    /// Returns the text content.
+    #[must_use]
+    pub fn content(&self) -> &str {
+        &self.content
+    }
+
+    /// Returns assistant tool calls in response order.
+    #[must_use]
+    pub fn tool_calls(&self) -> &[ToolCall] {
+        &self.tool_calls
+    }
+
+    /// Returns the tool correlation ID when this is a tool message.
+    #[must_use]
+    pub fn tool_call_id(&self) -> Option<&str> {
+        self.tool_call_id.as_deref()
+    }
+
     fn text(role: Role, content: impl Into<String>) -> Self {
         Self {
             role,
@@ -94,5 +114,62 @@ impl Message {
             tool_calls: Vec::new(),
             tool_call_id: None,
         }
+    }
+}
+
+#[derive(Deserialize)]
+struct WireMessage {
+    role: Role,
+    #[serde(default)]
+    tool_call_id: Option<String>,
+    #[serde(default)]
+    content: String,
+    #[serde(default)]
+    tool_calls: Vec<ToolCall>,
+}
+
+impl<'de> Deserialize<'de> for Message {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let wire = WireMessage::deserialize(deserializer)?;
+        let valid_correlation = match wire.role {
+            Role::Tool => wire.tool_call_id.as_ref().is_some_and(|id| !id.is_empty()),
+            Role::System | Role::User | Role::Assistant => wire.tool_call_id.is_none(),
+        };
+        if !valid_correlation {
+            return Err(serde::de::Error::custom(
+                "tool_call_id is required for tool messages and forbidden elsewhere",
+            ));
+        }
+        if wire.role != Role::Assistant && !wire.tool_calls.is_empty() {
+            return Err(serde::de::Error::custom(
+                "only assistant messages may contain tool calls",
+            ));
+        }
+        Ok(Self {
+            role: wire.role,
+            tool_call_id: wire.tool_call_id,
+            content: wire.content,
+            tool_calls: wire.tool_calls,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_role_combinations_are_rejected() {
+        for json in [
+            r#"{"role":"tool","content":"result"}"#,
+            r#"{"role":"user","content":"x","tool_call_id":"bad"}"#,
+        ] {
+            assert!(serde_json::from_str::<Message>(json).is_err(), "{json}");
+        }
+        let user_call = r#"{"role":"user","content":"x","tool_calls":[{"id":"1","name":"run_code","arguments":"{}"}]}"#;
+        assert!(serde_json::from_str::<Message>(user_call).is_err());
     }
 }
