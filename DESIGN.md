@@ -22,3 +22,5 @@ Each model turn collects one streamed assistant response. Every requested `run_c
 12. Complete JSON request bodies cannot be prefixes of later bodies because their closing message-array and object suffixes differ. The Phase 3 test asserts byte stability through the last prior message and its following comma, which is the meaningful provider-prefix boundary.
 13. Cache statistics persist per workspace in `.regicideos/stats.json`. The `stats` subcommand is the CLI equivalent of `/stats` in the current non-interactive binary.
 14. Each `exec_wait` call holds that process's async lock for at most its poll slice. A false result releases the lock and leaves the process running for the next model turn.
+15. One compaction runs per user `run` call. This prevents recursive summaries while retaining asynchronous behavior and allowing later user runs to compact again.
+16. Skill frontmatter intentionally supports the spec's `name` and `description` fields only. Other Hermes frontmatter is preserved in the document but not interpreted by this loader.

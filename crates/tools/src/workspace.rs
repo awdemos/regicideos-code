@@ -13,7 +13,9 @@ use cap_std::{ambient_authority, fs::Dir};
 use futures_util::StreamExt;
 use glob::Pattern;
 use regex::Regex;
-use regicideos_runtime::{HostArguments, HostError, HostFns, ToolDescriptor, Workspace};
+use regicideos_runtime::{
+    HostArguments, HostError, HostFns, SkillLookup, ToolDescriptor, Workspace,
+};
 use serde_json::{Value, json};
 use tokio::{
     process::{Child, Command},
@@ -24,12 +26,22 @@ const MAX_FETCH_BYTES: usize = 16 * 1024 * 1024;
 const MAX_WALK_ENTRIES: usize = 100_000;
 
 /// The twelve workspace, process, network, and reflection primitives.
-#[derive(Debug)]
 pub struct WorkspaceHost {
     workspace: Workspace,
     dir: Dir,
     processes: Arc<ProcessRegistry>,
     http: reqwest::Client,
+    skills: Option<Arc<dyn SkillLookup>>,
+}
+
+impl std::fmt::Debug for WorkspaceHost {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("WorkspaceHost")
+            .field("workspace", &self.workspace)
+            .field("has_skills", &self.skills.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Default)]
@@ -107,7 +119,15 @@ impl WorkspaceHost {
             dir,
             processes: Arc::new(ProcessRegistry::default()),
             http,
+            skills: None,
         })
+    }
+
+    /// Adds hierarchical skill lookup to `describe`.
+    #[must_use]
+    pub fn with_skills(mut self, skills: Arc<dyn SkillLookup>) -> Self {
+        self.skills = Some(skills);
+        self
     }
 
     fn path(&self, value: &str, primitive: &str) -> Result<PathBuf, HostError> {
@@ -451,6 +471,11 @@ impl HostFns for WorkspaceHost {
             "exec_wait" => self.exec_wait(arguments).await,
             "describe" => {
                 let name = arguments.string(0, "describe")?;
+                if let Some(skills) = &self.skills
+                    && let Ok(document) = skills.describe(name)
+                {
+                    return Ok(Value::String(document));
+                }
                 let descriptor = descriptors()
                     .into_iter()
                     .find(|descriptor| descriptor.name == name)
