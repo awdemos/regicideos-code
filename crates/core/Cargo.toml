@@ -9,6 +9,7 @@ description = "Code-mode agent loop, context management, and streaming model cli
 
 [dependencies]
 async-stream.workspace = true
+async-trait.workspace = true
 futures-core.workspace = true
 futures-util.workspace = true
 regicideos-runtime = { path = "../runtime", version = "0.1.0" }

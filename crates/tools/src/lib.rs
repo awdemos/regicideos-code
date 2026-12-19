@@ -1,5 +1,6 @@
 //! Sandboxed host primitives for `RegicideOS` Code.
 
+mod events;
 mod workspace;
 
 use async_trait::async_trait;

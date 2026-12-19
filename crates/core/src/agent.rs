@@ -2,7 +2,7 @@ use std::{num::NonZeroUsize, sync::Arc};
 use tokio::task::JoinHandle;
 
 use futures_util::StreamExt;
-use regicideos_runtime::{CodeRuntime, HostFns, RuntimeError};
+use regicideos_runtime::{CodeRuntime, HostError, HostFns, RuntimeError};
 use serde::Deserialize;
 use thiserror::Error;
 use tracing::{debug, instrument};
@@ -36,6 +36,9 @@ pub enum AgentError {
     /// The code runtime failed.
     #[error(transparent)]
     Runtime(#[from] RuntimeError),
+    /// A host function failed.
+    #[error(transparent)]
+    Host(#[from] HostError),
     /// A model called a tool other than `run_code`.
     #[error("model requested unknown tool: {0}")]
     UnknownTool(String),
@@ -279,6 +282,25 @@ impl Agent {
         Err(AgentError::MaxTurnsExceeded {
             max_turns: self.max_turns.get(),
         })
+    }
+
+    /// Runs event handlers and wakes the main model only for an exact `escalate` result.
+    ///
+    /// # Errors
+    ///
+    /// Returns host, model, runtime, validation, or turn-limit failures from handlers or escalation.
+    pub async fn handle_event(
+        &mut self,
+        event_pattern: &str,
+        context: serde_json::Value,
+    ) -> Result<bool, AgentError> {
+        let outcomes = self.host.emit(event_pattern, context).await?;
+        if outcomes.iter().any(|outcome| outcome == "escalate") {
+            self.run("An event handler requested main-model review.")
+                .await?;
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     async fn prepare_model_call(&mut self, turn: usize) -> Result<(), AgentError> {

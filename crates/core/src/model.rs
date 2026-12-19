@@ -1,4 +1,11 @@
-use std::{collections::VecDeque, pin::Pin, sync::Mutex};
+use std::{
+    collections::VecDeque,
+    pin::Pin,
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 
 use futures_core::Stream;
 use futures_util::stream;
@@ -202,6 +209,7 @@ pub trait ModelClient: Send + Sync {
 #[derive(Debug)]
 pub struct MockModel {
     responses: Mutex<VecDeque<ModelResponse>>,
+    calls: AtomicUsize,
 }
 
 impl MockModel {
@@ -210,7 +218,14 @@ impl MockModel {
     pub fn new(responses: impl IntoIterator<Item = ModelResponse>) -> Self {
         Self {
             responses: Mutex::new(responses.into_iter().collect()),
+            calls: AtomicUsize::new(0),
         }
+    }
+
+    /// Returns the number of completions requested from this mock.
+    #[must_use]
+    pub fn call_count(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
     }
 }
 
@@ -220,6 +235,7 @@ impl ModelClient for MockModel {
         _messages: &'a [Message],
         _tools: &'a [ToolDefinition],
     ) -> EventStream<'a> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
         let response = self
             .responses
             .lock()

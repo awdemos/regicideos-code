@@ -188,6 +188,13 @@ pub trait SkillLookup: Send + Sync {
     fn describe(&self, name: &str) -> Result<String, HostError>;
 }
 
+/// Routes small handler decisions to a separately configured cheaper model.
+#[async_trait]
+pub trait Decider: Send + Sync {
+    /// Returns a boolean or string decision.
+    async fn decide(&self, question: &str, context: Value) -> Result<Value, HostError>;
+}
+
 /// Async host functions exposed to model-written code.
 #[async_trait]
 pub trait HostFns: Send + Sync {
@@ -197,6 +204,11 @@ pub trait HostFns: Send + Sync {
     /// Lists primitives available to the current run.
     fn list_tools(&self) -> Vec<ToolDescriptor> {
         Vec::new()
+    }
+
+    /// Runs persisted handlers for one event and returns their escalation outcomes.
+    async fn emit(&self, _event_pattern: &str, _context: Value) -> Result<Vec<String>, HostError> {
+        Ok(Vec::new())
     }
 }
 
