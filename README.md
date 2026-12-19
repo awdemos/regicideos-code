@@ -2,9 +2,9 @@
 
 A Rust code-mode agent harness for RegicideOS. The model writes short programs and receives only each program's returned value. This repository is separate from the public website and OS image sources.
 
-## Phase 1 status
+## Production status
 
-The minimal loop, portable `run_code` function tool, OpenAI-compatible streaming client, scripted model, scripted runtime, and end-to-end demo are implemented. Monty, host primitives, accounts, paid cloud execution, and website integration begin in their specified later phases.
+All seven phases, the separate-tool benchmark, account-connected cloud execution, and RegicideOS packaging are implemented. Local verification includes real Monty subprocess execution, provider and Durable Object integration tests, a release build, and systemd validation. Live provider, Stripe lifecycle, installed service, and production deployment require separate checks and the owner NCO.
 
 ## Architecture
 
