@@ -1,8 +1,8 @@
 # RegicideOS Code design
 
-## Phase 1 architecture
+## Runtime architecture
 
-`regicideos-core` owns the append-only message log, model abstraction, OpenAI-compatible streaming client, mock model, tool schema, and agent loop. `regicideos-runtime` defines the object-safe `CodeRuntime` and `HostFns` contracts plus a scripted runtime for deterministic tests. `regicideos-tools` supplies the Phase 1 host boundary; primitive implementations begin in Phase 2. The `regicideos` binary provides an end-to-end scripted demo.
+`regicideos-core` owns the append-only message log, model abstractions, OpenAI-compatible streaming client, mock model, tool schemas, agent loop, skills, compaction, event routing, and baseline mode. `regicideos-runtime` defines the object-safe `CodeRuntime` and `HostFns` contracts, a scripted runtime for deterministic tests, the Monty worker pool, and the authenticated cloud client. `regicideos-tools` implements workspace-jailed primitives, process polling, persistent event handlers, and deferred tool descriptions. The `regicideos` binary provides local and cloud execution, device login, statistics, benchmarks, an end-to-end scripted demo, and the optional cloud backend.
 
 Each model turn collects one streamed assistant response. Every requested `run_code` invocation is executed and its returned value is appended as a tool message. A response without tool calls ends the session. The turn limit counts model requests.
 
@@ -10,9 +10,9 @@ Each model turn collects one streamed assistant response. Every requested `run_c
 
 1. OpenAI-compatible requests use a function tool whose JSON schema contains one string field named `code`. This is the specification's portable fallback because freeform custom tool inputs are not uniformly supported by OpenAI-compatible providers.
 2. `ModelClient::complete` returns a boxed stream. This keeps the trait object-safe while preserving streaming events. `CodeRuntime` and `HostFns` use `async-trait`, which also preserves object safety for `Arc<dyn ...>`.
-3. If an assistant response contains several `run_code` calls, the loop executes them sequentially in response order. This keeps transcript ordering deterministic. Parallel host calls inside one program are Phase 2 work.
-4. Phase 1 uses a scripted runtime in tests and the demo. Monty is introduced in Phase 2, so no Monty feature support claims are made yet.
-5. The Phase 1 CLI exposes the scripted demo. Account, payment, cloud runtime, OS packaging, and website changes belong to their respective later integration phases. The existing Pocket ID sign-in and `regicide-rust` packaging conventions are the intended integration points.
+3. If an assistant response contains several `run_code` calls, the loop executes them sequentially in response order. This keeps transcript ordering deterministic. Model-written programs can still make parallel host calls through Monty's supported `asyncio` subset.
+4. Unit tests and the demo use a scripted runtime for deterministic loop verification. Real `run` and `cloud` commands use the Monty subprocess backend, and integration tests exercise that backend directly.
+5. The CLI exposes local and cloud execution, device login, statistics, benchmarks, and the optional cloud backend. Account and payment state live in the website Worker and Durable Object. RegicideOS packaging follows the existing `regicide-rust` overlay conventions.
 6. Rust is pinned to 1.100.1 with minimum version 1.99 and edition 2024, superseding the original stable-toolchain constraint.
 7. The upstream 192-line Monty protocol worker is vendored with attribution so the agent remains one binary. `monty-pool` invokes the hidden `subprocess` command with fresh workers.
 8. `salsa` and `salsa-macro-rules` are pinned to 0.28.5 because Monty 1.7.0's own lockfile requires them and newer macro rules reject its `ty` dependencies.

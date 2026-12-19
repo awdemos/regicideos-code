@@ -8,10 +8,10 @@ All seven phases, the separate-tool benchmark, account-connected cloud execution
 
 ## Architecture
 
-- `crates/core`: append-only messages, agent loop, tool schema, model trait, mock model, and OpenAI-compatible HTTP/SSE client.
-- `crates/runtime`: object-safe `CodeRuntime` and `HostFns` traits, `RunOutput`, and deterministic mock runtime.
-- `crates/tools`: host-function boundary. `NoopHost` rejects calls until Phase 2 registers primitives.
-- `crates/cli`: single `regicideos` binary with the Phase 1 demo.
+- `crates/core`: append-only messages, agent loop, tool schemas, model traits, mock model, OpenAI-compatible HTTP/SSE client, hierarchical skills, asynchronous compaction, event routing, and separate-tool baseline.
+- `crates/runtime`: object-safe `CodeRuntime` and `HostFns` traits, Monty worker pool, deterministic mock runtime, and authenticated cloud client.
+- `crates/tools`: workspace-jailed primitives, persistent event handlers, process polling, and deferred tool descriptions.
+- `crates/cli`: single `regicideos` binary with local and cloud execution, device login, statistics, benchmarks, and the optional cloud backend.
 
 The system prompt and tool definition are constants. Assistant messages preserve tool calls, and every returned program value is appended as a correlated tool message. The loop stops on a response without tool calls or after the configured number of model requests.
 
@@ -184,8 +184,9 @@ Current mock results: both modes pass all five tasks. Code mode averages 2.0 mod
 | Five sample tasks pass with separate baseline tools | `regicideos bench bench/tasks.yaml --mock --baseline` | Pass: 5/5 |
 | Metrics include pass rate, cost, round trips, input tokens, and cache hit rate | JSON reports inspected | Pass |
 
-## Open Phase 1 risks
+## Release checks requiring the owner NCO
 
-- Freeform custom tools are documented by OpenAI, but their Chat Completions streaming delta shape was not verified. Phase 1 uses the documented function-tool string field instead.
-- The client is tested against a local OpenAI-compatible server, not a live external provider.
-- The scripted runtime validates loop behavior only. Sandbox and Python execution claims begin with the Monty backend in Phase 2.
+- Exercise a live OpenAI-compatible provider, including streamed tool calls and cached-token usage.
+- Verify Stripe checkout, webhook reconciliation, subscription renewal, cancellation, and entitlement revocation with the Code-specific prices.
+- Install the Gentoo package and verify the cloud systemd service with Bubblewrap on the target RegicideOS image.
+- Deploy the Worker and Rust backend, configure production secrets and Code-specific payment links, then run an end-to-end paid cloud session.
