@@ -806,7 +806,6 @@ dependencies = [
  "regicideos-runtime",
  "regicideos-tools",
  "tokio",
- "tracing",
  "tracing-subscriber",
 ]
 
@@ -845,7 +844,6 @@ dependencies = [
  "async-trait",
  "regicideos-runtime",
  "serde_json",
- "thiserror",
 ]
 
 [[package]]

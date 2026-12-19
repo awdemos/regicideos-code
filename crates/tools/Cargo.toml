@@ -5,12 +5,12 @@ edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
+description = "Sandboxed host primitives for RegicideOS Code"
 
 [dependencies]
 async-trait.workspace = true
-regicideos-runtime = { path = "../runtime" }
+regicideos-runtime = { path = "../runtime", version = "0.1.0" }
 serde_json.workspace = true
-thiserror.workspace = true
 
 [lints]
 workspace = true
