@@ -1,4 +1,5 @@
 use std::{num::NonZeroUsize, sync::Arc};
+use tokio::task::JoinHandle;
 
 use futures_util::StreamExt;
 use regicideos_runtime::{CodeRuntime, HostFns, RuntimeError};
@@ -7,7 +8,7 @@ use thiserror::Error;
 use tracing::{debug, instrument};
 
 use crate::{
-    CacheStats, Event, Message, ModelClient, ModelError, RUN_CODE_TOOL_NAME, ToolCall,
+    CacheStats, Event, Message, ModelClient, ModelError, RUN_CODE_TOOL_NAME, SkillStore, ToolCall,
     run_code_tool,
 };
 
@@ -113,6 +114,14 @@ pub struct Agent {
     max_turns: NonZeroUsize,
     tool_output_limit: usize,
     stats: CacheStats,
+    compaction_threshold: usize,
+    compaction: Option<CompactionTask>,
+    compaction_completed: bool,
+}
+
+struct CompactionTask {
+    snapshot_len: usize,
+    handle: JoinHandle<Result<String, AgentError>>,
 }
 
 impl std::fmt::Debug for Agent {
@@ -142,13 +151,33 @@ impl Agent {
             max_turns,
             tool_output_limit: 65_536,
             stats: CacheStats::default(),
+            compaction_threshold: 100_000,
+            compaction: None,
+            compaction_completed: false,
         }
+    }
+
+    /// Sets the hard token threshold for asynchronous context compaction.
+    #[must_use]
+    pub fn with_compaction_threshold(mut self, threshold: usize) -> Self {
+        self.compaction_threshold = threshold;
+        self
     }
 
     /// Returns running token and cache statistics.
     #[must_use]
     pub fn stats(&self) -> &CacheStats {
         &self.stats
+    }
+
+    /// Adds only the compact top-level skill index to the initial system prompt.
+    #[must_use]
+    pub fn with_skills(mut self, skills: &SkillStore) -> Self {
+        self.messages[0] = Message::system(format!(
+            "{SYSTEM_PROMPT}\n\nAvailable skill groups:\n{}",
+            skills.starting_context()
+        ));
+        self
     }
 
     /// Sets the model-context byte limit without affecting full runtime values.
@@ -172,9 +201,11 @@ impl Agent {
     /// [`AgentError::MaxTurnsExceeded`] when the final permitted response still calls a tool.
     #[instrument(skip(self, prompt))]
     pub async fn run(&mut self, prompt: &str) -> Result<Session<'_>, AgentError> {
+        self.compaction_completed = false;
         self.messages.push(Message::user(prompt));
 
         for turn in 1..=self.max_turns.get() {
+            self.prepare_model_call(turn).await?;
             debug!(turn, "requesting model completion");
             let tools = [run_code_tool()];
             let mut stream = self.model.complete(&self.messages, &tools);
@@ -250,6 +281,71 @@ impl Agent {
         })
     }
 
+    async fn prepare_model_call(&mut self, turn: usize) -> Result<(), AgentError> {
+        let hard = self.context_tokens() >= self.compaction_threshold;
+        if self
+            .compaction
+            .as_ref()
+            .is_some_and(|task| hard || task.handle.is_finished())
+        {
+            self.apply_summary(turn).await?;
+        }
+        if self.compaction.is_none()
+            && !self.compaction_completed
+            && self.context_tokens() * 100 >= self.compaction_threshold * 70
+        {
+            self.spawn_summary();
+        }
+        if hard && self.compaction.is_some() {
+            self.apply_summary(turn).await?;
+        }
+        Ok(())
+    }
+
+    fn context_tokens(&self) -> usize {
+        self.messages
+            .iter()
+            .map(|message| {
+                message.content().len()
+                    + message
+                        .tool_calls()
+                        .iter()
+                        .map(|call| call.arguments.len())
+                        .sum::<usize>()
+            })
+            .sum::<usize>()
+            / 4
+    }
+
+    fn spawn_summary(&mut self) {
+        let snapshot = self.messages.clone();
+        let snapshot_len = snapshot.len();
+        let model = self.model.clone();
+        let handle = tokio::spawn(async move { summarize(model, snapshot).await });
+        self.compaction = Some(CompactionTask {
+            snapshot_len,
+            handle,
+        });
+    }
+
+    async fn apply_summary(&mut self, _turn: usize) -> Result<(), AgentError> {
+        let task = self
+            .compaction
+            .take()
+            .expect("compaction task exists before applying summary");
+        let summary = task.handle.await.map_err(|error| ModelError::Decode {
+            message: format!("compaction task failed: {error}"),
+        })??;
+        self.messages.splice(
+            ..task.snapshot_len,
+            [Message::user(format!(
+                "Summary of earlier context:\n{summary}"
+            ))],
+        );
+        self.compaction_completed = true;
+        Ok(())
+    }
+
     fn prevalidate(calls: Vec<ToolCall>) -> Result<Vec<PreparedCall>, AgentError> {
         let mut ids = std::collections::BTreeSet::new();
         calls
@@ -291,4 +387,40 @@ impl Agent {
         ));
         Ok(())
     }
+}
+
+async fn summarize(
+    model: Arc<dyn ModelClient>,
+    mut messages: Vec<Message>,
+) -> Result<String, AgentError> {
+    messages.push(Message::user(
+        "Summarize the earlier context for continuation. Preserve decisions, constraints, file paths, unresolved work, and verified evidence. Return only the summary.",
+    ));
+    let tools = [run_code_tool()];
+    let mut stream = model.complete(&messages, &tools);
+    let mut content = String::new();
+    let mut finished = false;
+    while let Some(event) = stream.next().await {
+        match event? {
+            Event::TextDelta(delta) => content.push_str(&delta),
+            Event::Finished => {
+                finished = true;
+                break;
+            }
+            Event::ToolCall(call) => {
+                return Err(ModelError::Decode {
+                    message: format!("compaction unexpectedly requested tool: {}", call.name),
+                }
+                .into());
+            }
+            Event::Usage(_) => {}
+        }
+    }
+    if !finished || content.is_empty() {
+        return Err(ModelError::Decode {
+            message: "compaction summary did not complete".to_owned(),
+        }
+        .into());
+    }
+    Ok(content)
 }

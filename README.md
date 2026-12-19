@@ -101,6 +101,12 @@ cargo run -p regicideos -- stats
 | File operations and process polling | `file_edit_grep_and_process_poll_work` | Pass |
 | Memory and host-call limits | `memory_and_host_call_limits_are_enforced` | Pass |
 
+## Hierarchical skills and compaction
+
+Skill directories contain Markdown files with `name` and `description` frontmatter. Initial context contains only top-level names and descriptions. `describe("group/child")` loads nested documents, while `describe("group")` lists immediate children.
+
+Compaction snapshots at 70% of the configured hard token threshold. A background task summarizes the copied context with appended instructions. Post-snapshot messages survive the swap, and only the hard threshold blocks the main loop. Each user run compacts at most once.
+
 ## Phase 3 and 4 acceptance
 
 | Requirement | Test | Result |
@@ -108,6 +114,15 @@ cargo run -p regicideos -- stats
 | Stable request bytes through the last prior message | `request_prefix_is_stable_when_messages_are_appended` | Pass |
 | Cached-token usage decoding | `usage_chunks_update_cache_statistics` | Pass |
 | Twenty-minute command polls at four-minute intervals | `twenty_minute_command_polls_at_four_minute_intervals` | Pass |
+
+## Phase 5 and 6 acceptance
+
+| Requirement | Test | Result |
+|---|---|---|
+| Starting context stays bounded with 200 skills and nested loading works | `two_hundred_skills_keep_starting_context_small_and_nested_loading_works` | Pass |
+| Main loop does not wait for a background summary | `main_loop_does_not_wait_for_summary` | Pass |
+| Post-snapshot messages survive the swap | `post_snapshot_messages_survive_summary_swap` | Pass |
+| Hard-threshold blocking works | `hard_threshold_waits_for_summary` | Pass |
 
 ## Open Phase 1 risks
 

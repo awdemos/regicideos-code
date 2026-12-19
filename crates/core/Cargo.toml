@@ -16,10 +16,12 @@ reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
 async-trait.workspace = true
+tempfile = "3.23"
 regicideos-tools = { path = "../tools" }
 tokio = { workspace = true, features = ["io-util", "net", "test-util"] }
 

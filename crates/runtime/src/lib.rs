@@ -178,6 +178,16 @@ pub enum HostError {
     },
 }
 
+/// Loads hierarchical skill details on demand.
+pub trait SkillLookup: Send + Sync {
+    /// Returns a nested skill document or group index.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the skill path does not exist or cannot be read.
+    fn describe(&self, name: &str) -> Result<String, HostError>;
+}
+
 /// Async host functions exposed to model-written code.
 #[async_trait]
 pub trait HostFns: Send + Sync {
