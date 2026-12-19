@@ -67,12 +67,8 @@ impl MontyRuntime {
         })
     }
 
-    async fn run_inner(
-        &self,
-        code: &str,
-        host: Arc<dyn HostFns>,
-    ) -> Result<RunOutput, RuntimeError> {
-        let repl = ReplConfig {
+    fn repl_config(&self) -> ReplConfig {
+        ReplConfig {
             script_name: "agent_code.py".to_owned(),
             limits: Some(ResourceLimits {
                 max_feed_duration: Some(self.policy.feed_duration),
@@ -84,7 +80,15 @@ impl MontyRuntime {
             }),
             print_flush_interval: Some(Duration::ZERO),
             ..ReplConfig::default()
-        };
+        }
+    }
+
+    async fn run_inner(
+        &self,
+        code: &str,
+        host: Arc<dyn HostFns>,
+    ) -> Result<RunOutput, RuntimeError> {
+        let repl = self.repl_config();
         let mut session = self
             .pool
             .checkout(&repl)
@@ -100,9 +104,21 @@ impl MontyRuntime {
         let mounts = vec![self.workspace.mount()?];
         let mut stdout = String::new();
         let mut stderr = String::new();
-        let mut on_print = on_print_sync(|stream, text| match stream {
-            PrintStream::Stdout => stdout.push_str(text),
-            PrintStream::Stderr => stderr.push_str(text),
+        let mut output_overflow = false;
+        let mut on_print = on_print_sync(|stream, text| {
+            if stdout
+                .len()
+                .saturating_add(stderr.len())
+                .saturating_add(text.len())
+                > 16 * 1024 * 1024
+            {
+                output_overflow = true;
+                return;
+            }
+            match stream {
+                PrintStream::Stdout => stdout.push_str(text),
+                PrintStream::Stderr => stderr.push_str(text),
+            }
         });
         let mut event = session
             .feed(code, inputs, mounts, false, &mut on_print)
@@ -112,8 +128,13 @@ impl MontyRuntime {
         loop {
             event = match event {
                 TurnEvent::Complete(value) => {
-                    let value = monty_to_json(value.as_ref())?;
                     drop(on_print);
+                    if output_overflow {
+                        return Err(RuntimeError::Execution {
+                            message: "print output exceeds 16 MiB".to_owned(),
+                        });
+                    }
+                    let value = monty_to_json(value.as_ref())?;
                     session.finish().await.map_err(RuntimeError::from)?;
                     return Ok(RunOutput::new(value).with_streams(stdout, stderr));
                 }

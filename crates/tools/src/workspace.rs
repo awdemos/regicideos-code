@@ -11,7 +11,7 @@ use std::{
 use crate::events::EventStore;
 use async_trait::async_trait;
 use cap_std::{ambient_authority, fs::Dir};
-use futures_util::StreamExt;
+use futures_util::{StreamExt, TryFutureExt};
 use glob::Pattern;
 use regex::Regex;
 use regicideos_runtime::{
@@ -24,7 +24,17 @@ use tokio::{
 };
 
 const MAX_FETCH_BYTES: usize = 16 * 1024 * 1024;
+const MAX_PROCESS_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_WALK_ENTRIES: usize = 100_000;
+
+/// Process isolation used for command execution.
+#[derive(Clone, Copy, Debug)]
+pub enum ProcessIsolation {
+    /// Current host user for local development.
+    Host,
+    /// Fresh namespaces, read-only system mounts, and no network.
+    Bubblewrap,
+}
 
 /// The twelve workspace, process, network, and reflection primitives.
 pub struct WorkspaceHost {
@@ -37,6 +47,7 @@ pub struct WorkspaceHost {
     decider: Option<Arc<dyn Decider>>,
     runtime: Option<Arc<dyn CodeRuntime>>,
     current_context: Arc<Mutex<Option<Value>>>,
+    isolation: ProcessIsolation,
 }
 
 impl std::fmt::Debug for WorkspaceHost {
@@ -130,7 +141,15 @@ impl WorkspaceHost {
             decider: None,
             runtime: None,
             current_context: Arc::new(Mutex::new(None)),
+            isolation: ProcessIsolation::Host,
         })
+    }
+
+    /// Uses Bubblewrap namespaces for every spawned command.
+    #[must_use]
+    pub fn with_bubblewrap(mut self) -> Self {
+        self.isolation = ProcessIsolation::Bubblewrap;
+        self
     }
 
     /// Adds the runtime used to execute persisted handlers.
@@ -168,8 +187,16 @@ impl WorkspaceHost {
     async fn bash(&self, arguments: HostArguments) -> Result<Value, HostError> {
         let command = arguments.string(0, "bash")?.to_owned();
         let timeout = arguments.duration(1, Duration::from_secs(30), "bash")?;
-        let output = self.command(&command).output();
-        let output = tokio::time::timeout(timeout, output)
+        let mut child = self
+            .command(&command)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|error| HostError::Operation {
+                name: "bash".to_owned(),
+                message: error.to_string(),
+            })?;
+        let output = tokio::time::timeout(timeout, Box::pin(capture_child(&mut child, "bash")))
             .await
             .map_err(|_| HostError::Timeout {
                 name: "bash".to_owned(),
@@ -183,15 +210,56 @@ impl WorkspaceHost {
     }
 
     fn command(&self, command: &str) -> Command {
-        let mut process = Command::new("/bin/sh");
-        process
-            .arg("-c")
-            .arg(command)
-            .current_dir(self.workspace.root())
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .kill_on_drop(true);
-        process
+        match self.isolation {
+            ProcessIsolation::Host => {
+                let mut process = Command::new("/bin/sh");
+                process
+                    .arg("-c")
+                    .arg(command)
+                    .current_dir(self.workspace.root())
+                    .env_clear()
+                    .env("PATH", "/usr/bin:/bin")
+                    .kill_on_drop(true);
+                process
+            }
+            ProcessIsolation::Bubblewrap => {
+                let mut process = Command::new("bwrap");
+                process
+                    .args([
+                        "--unshare-all",
+                        "--die-with-parent",
+                        "--new-session",
+                        "--ro-bind",
+                        "/usr",
+                        "/usr",
+                        "--ro-bind",
+                        "/bin",
+                        "/bin",
+                        "--ro-bind",
+                        "/lib",
+                        "/lib",
+                        "--ro-bind",
+                        "/lib64",
+                        "/lib64",
+                        "--bind",
+                    ])
+                    .arg(self.workspace.root())
+                    .arg("/workspace")
+                    .args([
+                        "--chdir",
+                        "/workspace",
+                        "--clearenv",
+                        "--setenv",
+                        "PATH",
+                        "/usr/bin:/bin",
+                        "/bin/sh",
+                        "-c",
+                    ])
+                    .arg(command)
+                    .kill_on_drop(true);
+                process
+            }
+        }
     }
 
     async fn read(&self, arguments: HostArguments) -> Result<Value, HostError> {
@@ -463,6 +531,7 @@ impl WorkspaceHost {
             decider: self.decider.clone(),
             runtime: self.runtime.clone(),
             current_context: self.current_context.clone(),
+            isolation: self.isolation,
         })
     }
 
@@ -514,40 +583,14 @@ impl WorkspaceHost {
                     })?
                     .is_some()
                 {
-                    use tokio::io::AsyncReadExt;
-                    let mut stdout = Vec::new();
-                    let mut stderr = Vec::new();
-                    if let Some(mut pipe) = child.stdout.take() {
-                        pipe.read_to_end(&mut stdout).await.map_err(|error| {
-                            HostError::Operation {
-                                name: "exec_wait".to_owned(),
-                                message: error.to_string(),
-                            }
-                        })?;
-                    }
-                    if let Some(mut pipe) = child.stderr.take() {
-                        pipe.read_to_end(&mut stderr).await.map_err(|error| {
-                            HostError::Operation {
-                                name: "exec_wait".to_owned(),
-                                message: error.to_string(),
-                            }
-                        })?;
-                    }
-                    let status = child.wait().await.map_err(|error| HostError::Operation {
-                        name: "exec_wait".to_owned(),
-                        message: error.to_string(),
-                    })?;
+                    let output = Box::pin(capture_child(&mut child, "exec_wait")).await?;
                     registry.remove(id);
-                    return Ok(json!({
-                        "stdout": String::from_utf8_lossy(&stdout),
-                        "stderr": String::from_utf8_lossy(&stderr),
-                        "exit_code": status.code(),
-                    }));
+                    return Ok(process_output(&output));
                 }
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
         };
-        match tokio::time::timeout(poll, wait).await {
+        match tokio::time::timeout(poll, Box::pin(wait)).await {
             Ok(output) => Ok(json!({"done": true, "output": output?})),
             Err(_) => Ok(json!({"done": false, "output": ""})),
         }
@@ -558,7 +601,7 @@ impl WorkspaceHost {
 impl HostFns for WorkspaceHost {
     async fn call(&self, name: &str, arguments: HostArguments) -> Result<Value, HostError> {
         match name {
-            "bash" => self.bash(arguments).await,
+            "bash" => Box::pin(self.bash(arguments)).await,
             "read" => self.read(arguments).await,
             "write" => self.write(arguments).await,
             "edit" => self.edit(arguments).await,
@@ -567,7 +610,7 @@ impl HostFns for WorkspaceHost {
             "fetch" => self.fetch(arguments).await,
             "search" => self.search(arguments).await,
             "exec_start" => self.exec_start(&arguments).await,
-            "exec_wait" => self.exec_wait(arguments).await,
+            "exec_wait" => Box::pin(self.exec_wait(arguments)).await,
             "on" => self.on(&arguments).await,
             "decide" => self.decide(arguments).await,
             "event_context" => Ok(self
@@ -684,6 +727,80 @@ fn validated_url(value: &str, primitive: &str) -> Result<reqwest::Url, HostError
         });
     }
     Ok(url)
+}
+
+async fn capture_child(
+    child: &mut Child,
+    primitive: &str,
+) -> Result<std::process::Output, HostError> {
+    let mut stdout = child.stdout.take();
+    let mut stderr = child.stderr.take();
+    let result: Result<(Vec<u8>, Vec<u8>, std::process::ExitStatus), HostError> = Box::pin(async {
+        let stdout = async {
+            match stdout.take() {
+                Some(pipe) => read_capped(pipe, primitive).await,
+                None => Ok(Vec::new()),
+            }
+        };
+        let stderr = async {
+            match stderr.take() {
+                Some(pipe) => read_capped(pipe, primitive).await,
+                None => Ok(Vec::new()),
+            }
+        };
+        let wait = child.wait().map_err(|error| HostError::Operation {
+            name: primitive.to_owned(),
+            message: error.to_string(),
+        });
+        let (stdout, stderr, status) =
+            tokio::try_join!(stdout, stderr, wait).map_err(|error| HostError::Operation {
+                name: primitive.to_owned(),
+                message: error.to_string(),
+            })?;
+        Ok((stdout, stderr, status))
+    })
+    .await;
+    match result {
+        Ok((stdout, stderr, status)) => Ok(std::process::Output {
+            status,
+            stdout,
+            stderr,
+        }),
+        Err(error) => {
+            let _ = child.start_kill();
+            let _ = child.wait().await;
+            Err(error)
+        }
+    }
+}
+
+async fn read_capped(
+    mut reader: impl tokio::io::AsyncRead + Unpin,
+    primitive: &str,
+) -> Result<Vec<u8>, HostError> {
+    use tokio::io::AsyncReadExt;
+    let mut bytes = Vec::new();
+    let mut buffer = [0_u8; 8192];
+    loop {
+        let count = reader
+            .read(&mut buffer)
+            .await
+            .map_err(|error| HostError::Operation {
+                name: primitive.to_owned(),
+                message: error.to_string(),
+            })?;
+        if count == 0 {
+            break;
+        }
+        if bytes.len().saturating_add(count) > MAX_PROCESS_OUTPUT_BYTES {
+            return Err(HostError::Operation {
+                name: primitive.to_owned(),
+                message: format!("process output exceeds {MAX_PROCESS_OUTPUT_BYTES} bytes"),
+            });
+        }
+        bytes.extend_from_slice(&buffer[..count]);
+    }
+    Ok(bytes)
 }
 
 fn process_output(output: &std::process::Output) -> Value {

@@ -13,20 +13,27 @@ use tokio::{
 const MAX_HEADERS: usize = 32 * 1024;
 const MAX_BODY: usize = 256 * 1024;
 
-pub async fn serve(listen: SocketAddr, secret: String, workspace: Workspace) -> anyhow::Result<()> {
-    let runtime = Arc::new(MontyRuntime::new(workspace.clone(), ExecutionPolicy::default()).await?);
+pub async fn serve_with_timeout(
+    listen: SocketAddr,
+    secret: String,
+    _workspace: Workspace,
+    read_timeout: std::time::Duration,
+) -> anyhow::Result<()> {
     let listener = TcpListener::bind(listen).await?;
     let secret = Arc::new(secret);
     let permits = Arc::new(Semaphore::new(2));
     loop {
-        let (socket, _) = listener.accept().await?;
-        let runtime = runtime.clone();
+        let (mut socket, _) = listener.accept().await?;
         let secret = secret.clone();
-        let workspace = workspace.clone();
         let permits = permits.clone();
+        let permit = permits.try_acquire_owned();
+        if permit.is_err() {
+            let _ = write_json(&mut socket, 429, json!({"error": "too_many_connections"})).await;
+            continue;
+        }
         tokio::spawn(async move {
-            let _permit = permits.acquire().await;
-            if let Err(error) = handle(socket, secret, runtime, workspace).await {
+            let _permit = permit;
+            if let Err(error) = handle(socket, secret, read_timeout).await {
                 tracing::warn!(%error, "cloud request failed");
             }
         });
@@ -36,10 +43,9 @@ pub async fn serve(listen: SocketAddr, secret: String, workspace: Workspace) -> 
 async fn handle(
     mut socket: TcpStream,
     secret: Arc<String>,
-    runtime: Arc<MontyRuntime>,
-    workspace: Workspace,
+    read_timeout: std::time::Duration,
 ) -> anyhow::Result<()> {
-    let request = read_request(&mut socket).await?;
+    let request = tokio::time::timeout(read_timeout, read_request(&mut socket)).await??;
     if request.method == "GET" && request.path == "/v1/health" {
         return write_json(&mut socket, 200, json!({"ok": true})).await;
     }
@@ -74,7 +80,10 @@ async fn handle(
         .get("code")
         .and_then(Value::as_str)
         .ok_or_else(|| anyhow::anyhow!("missing code"))?;
-    let host = std::sync::Arc::new(WorkspaceHost::new(workspace)?);
+    let run_directory = tempfile::tempdir()?;
+    let run_workspace = Workspace::new(run_directory.path())?;
+    let runtime = MontyRuntime::new(run_workspace.clone(), ExecutionPolicy::default()).await?;
+    let host = std::sync::Arc::new(WorkspaceHost::new(run_workspace)?.with_bubblewrap());
     let output = runtime.run(code, host).await;
     match output {
         Ok(output) => {
