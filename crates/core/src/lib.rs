@@ -1,6 +1,7 @@
 //! Append-only code-mode agent loop and streaming model clients.
 
 mod agent;
+mod baseline;
 mod decider;
 mod message;
 mod model;
@@ -8,6 +9,7 @@ pub mod openai;
 mod skills;
 
 pub use agent::{Agent, AgentError, SYSTEM_PROMPT, Session};
+pub use baseline::{BaselineAgent, BaselineError};
 pub use decider::ModelDecider;
 pub use message::{Message, Role, ToolCall};
 pub use model::{

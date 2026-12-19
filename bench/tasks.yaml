@@ -1,0 +1,24 @@
+- name: find-and-fix
+  prompt: Find and fix the bug in bug.txt.
+  setup: printf bug > bug.txt
+  checker: test "$(cat bug.txt)" = fixed
+
+- name: bisect-build
+  prompt: Run the build bisection helper and report the result.
+  setup: printf '#!/bin/sh\nexit 0\n' > bisect.sh && chmod +x bisect.sh
+  checker: ./bisect.sh
+
+- name: migration-scan
+  prompt: Find old_dep across the workspace and summarize the migration scope.
+  setup: printf 'old_dep\n' > a.rs && printf 'other_dep\n' > b.rs
+  checker: grep -q old_dep a.rs && ! grep -q old_dep b.rs
+
+- name: long-command
+  prompt: Start a short long-running command, poll it, and return its output.
+  setup: printf '#!/bin/sh\nexit 0\n' > long.sh && chmod +x long.sh
+  checker: ./long.sh
+
+- name: log-analysis
+  prompt: Analyze app.log and return the error lines.
+  setup: printf 'INFO ok\nERROR failure\n' > app.log
+  checker: grep -q ERROR app.log

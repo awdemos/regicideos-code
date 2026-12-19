@@ -29,6 +29,52 @@ pub struct HostArguments {
 }
 
 impl HostArguments {
+    /// Decodes the shared positional/keyword JSON envelope used by baseline tools.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HostError::InvalidArguments`] for an invalid envelope.
+    pub fn from_json(value: &Value) -> Result<Self, HostError> {
+        let object = value
+            .as_object()
+            .ok_or_else(|| HostError::InvalidArguments {
+                name: "baseline".to_owned(),
+                message: "arguments must be an object".to_owned(),
+            })?;
+        if object
+            .keys()
+            .any(|key| key != "positional" && key != "keyword")
+        {
+            return Err(HostError::InvalidArguments {
+                name: "baseline".to_owned(),
+                message: "only positional and keyword fields are allowed".to_owned(),
+            });
+        }
+        let positional = match object.get("positional") {
+            Some(Value::Array(values)) => values.clone(),
+            Some(_) => {
+                return Err(HostError::InvalidArguments {
+                    name: "baseline".to_owned(),
+                    message: "positional must be an array".to_owned(),
+                });
+            }
+            None => Vec::new(),
+        };
+        let keyword = object
+            .get("keyword")
+            .and_then(Value::as_object)
+            .map_or_default(|values| {
+                values
+                    .iter()
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect()
+            });
+        Ok(Self {
+            positional,
+            keyword,
+        })
+    }
+
     /// Creates arguments with only positional values.
     #[must_use]
     pub fn positional(values: impl IntoIterator<Item = Value>) -> Self {
