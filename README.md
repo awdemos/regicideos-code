@@ -1,5 +1,7 @@
 # RegicideOS Code
 
+[![Sponsor on GitHub](https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/awdemos)
+
 A Rust agent harness for RegicideOS that runs in "code mode": instead of calling one tool per action, the model writes a short Python program and gets back only that program's return value. The programs execute in a sandboxed runtime, and the harness handles the model loop, tool plumbing, billing hooks, and a small benchmark.
 
 RegicideOS is the operating system project this harness targets. This repository is separate from the public website and from the OS image sources.
